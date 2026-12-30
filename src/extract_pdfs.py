@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-import fitz  # this is PyMuPDF
+import fitz  
 
 RAW_DIR = Path("data/raw")
 OUT_DIR = Path("data/processed")

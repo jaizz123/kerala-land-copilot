@@ -22,3 +22,5 @@ Plan: hybrid search, reranking, query rewriting in week 2.
 "Removed compilation notes from the text, switched fixed chunks to whole-word cuts. Results look cleaner; section 9 retrieval still to check.
 
 - Footnotes ("Subs. by s. 37, ibid.", "IndiaCode") and fee-slab tables from India Code PDFs are being embedded and appear as low-score noise in irrelevant queries. Consider stripping footnote lines.
+
+Row 3 is still a TODO, waiting for the fair value rules PDF.
