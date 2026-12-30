@@ -1,7 +1,8 @@
 import requests
+import os
 import streamlit as st
 
-API_URL = "http://127.0.0.1:8000"
+API_URL = os.getenv("API_URL", "http://127.0.0.1:8000")
 
 st.set_page_config(page_title="Kerala Land Copilot", page_icon="🏡")
 st.title("Kerala Land Copilot")

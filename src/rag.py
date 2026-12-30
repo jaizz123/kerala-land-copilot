@@ -1,10 +1,12 @@
 import os
+import re
 import time
 
 from dotenv import load_dotenv
 from openai import OpenAI, RateLimitError
-from qdrant_client import QdrantClient
-from sentence_transformers import SentenceTransformer
+from db import get_client
+from rank_bm25 import BM25Okapi
+from sentence_transformers import CrossEncoder, SentenceTransformer
 
 load_dotenv()  # reads the settings from .env
 
@@ -29,14 +31,66 @@ Rules:
 """
 
 embedder = SentenceTransformer(EMBED_MODEL)
-qdrant = QdrantClient(path="data/qdrant")
+qdrant = get_client()
 llm = OpenAI(base_url=os.environ["LLM_BASE_URL"], api_key=os.environ["LLM_API_KEY"])
+MODE = os.getenv("RETRIEVAL_MODE", "vector")  
+COLLECTION = f"land_{STRATEGY}"
+CANDIDATES = 20
+RRF_K = 60
+
+
+def tokenize(text: str) -> list[str]:
+    # keeps codes such as "194-ia" and "26qb" as single words
+    return re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*", text.lower())
+
+
+def load_corpus() -> list[dict]:
+    payloads, offset = [], None
+    while True:
+        points, offset = qdrant.scroll(COLLECTION, limit=256, offset=offset, with_payload=True)
+        payloads.extend(p.payload for p in points)
+        if offset is None:
+            break
+    return payloads
+
+
+corpus = load_corpus()
+bm25 = BM25Okapi([tokenize(c["text"]) for c in corpus])
+reranker = CrossEncoder("BAAI/bge-reranker-base") if MODE == "rerank" else None
+
+
+def vector_search(question: str, k: int) -> list[dict]:
+    vec = embedder.encode(QUERY_PREFIX + question, normalize_embeddings=True).tolist()
+    result = qdrant.query_points(collection_name=COLLECTION, query=vec, limit=k)
+    return [{"score": r.score, **r.payload} for r in result.points]
+
+
+def bm25_search(question: str, k: int) -> list[dict]:
+    scores = bm25.get_scores(tokenize(question))
+    top = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:k]
+    return [{**corpus[i], "score": float(scores[i])} for i in top if scores[i] > 0]
+
+
+def fuse(lists: list[list[dict]], k: int) -> list[dict]:
+    """Reciprocal rank fusion: reward chunks that rank high in either list."""
+    fused, items = {}, {}
+    for lst in lists:
+        for rank, c in enumerate(lst, start=1):
+            fused[c["chunk_id"]] = fused.get(c["chunk_id"], 0) + 1 / (RRF_K + rank)
+            items.setdefault(c["chunk_id"], c)
+    best = sorted(fused, key=fused.get, reverse=True)[:k]
+    return [{**items[i], "score": fused[i]} for i in best]
 
 
 def retrieve(question: str, k: int = TOP_K) -> list[dict]:
-    vec = embedder.encode(QUERY_PREFIX + question, normalize_embeddings=True).tolist()
-    result = qdrant.query_points(collection_name=f"land_{STRATEGY}", query=vec, limit=k)
-    return [{"score": r.score, **r.payload} for r in result.points]
+    if MODE == "vector":
+        return vector_search(question, k)
+    candidates = fuse([vector_search(question, CANDIDATES), bm25_search(question, CANDIDATES)], CANDIDATES)
+    if MODE == "hybrid":
+        return candidates[:k]
+    scores = reranker.predict([(question, c["text"]) for c in candidates])
+    ranked = sorted(zip(scores, candidates), key=lambda x: x[0], reverse=True)[:k]
+    return [{**c, "score": float(s)} for s, c in ranked]
 
 
 def build_context(chunks: list[dict]) -> str:

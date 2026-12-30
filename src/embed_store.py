@@ -1,7 +1,7 @@
 import json
 import re
 from pathlib import Path
-
+from db import get_client
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
 from sentence_transformers import SentenceTransformer
@@ -100,7 +100,7 @@ def index(client: QdrantClient, model: SentenceTransformer, strategy: str) -> No
 
 def main() -> None:
     model = SentenceTransformer(MODEL_NAME)
-    client = QdrantClient(path=DB_PATH)
+    client = get_client()
     for strategy in ("auto",):
         index(client, model, strategy)
 
